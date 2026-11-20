@@ -205,7 +205,129 @@ func backspaceGeometryRetryScenarios() {
           owned.buffer.getKeystrokeSequence() == raw, "fresh owned retry validates without changing raw keys")
 }
 
+func trustedDeletionBoundaryScenarios() {
+    let engine = makeEngine()
+    exhaustEmptyHistory(engine)
+    let emptyProof = CaretWordReport(word: "", caretAtWordEnd: true, selectionAnchoredAtCaret: true,
+                                     selectionLength: 0, elementSignature: "field", appBundleId: nil,
+                                     expectedRevision: engine.typingRevision, caretAtFieldStart: true, fieldIsEmpty: true)
+    check(engine.recoverCaretWord(emptyProof, nativeBackspaceProof: true) == .validated,
+          "trusted deletion starts at a proven empty boundary")
+    engine.vRestoreIfWrongSpelling = 0
+    var screen = ""
+    for key in "ser" { press(key, engine: engine, screen: &screen) }
+    check(screen == "sẻ", "transformed word has fewer visible characters than raw keys")
+    for _ in 0..<screen.count {
+        _ = engine.processBackspace()
+        screen.removeLast()
+    }
+    check(engine.buffer.isEmpty && engine.history.count == 0 && !engine.cursorMovedSinceReset,
+          "deleting exactly the owned word preserves trusted boundary")
+    engine.vCheckSpelling = 1
+    engine.vRestoreIfWrongSpelling = 1
+    for key in "server" { press(key, engine: engine, screen: &screen) }
+    let restored = engine.processWordBreak(character: " ")
+    check(restored.shouldConsume && restored.newCharacters.map { $0.unicode(codeTable: .unicode) }.joined() == "server ",
+          "server restores at space after deleting exactly the owned word")
+
+    let beyond = makeEngine()
+    var owned = ""
+    for key in "ser" { press(key, engine: beyond, screen: &owned) }
+    for _ in 0..<owned.count { _ = beyond.processBackspace() }
+    _ = beyond.processBackspace()
+    check(beyond.cursorMovedSinceReset, "backspace beyond owned boundary becomes uncertain")
+    beyond.vCheckSpelling = 1
+    beyond.vRestoreIfWrongSpelling = 1
+    owned = ""
+    for key in "server" { press(key, engine: beyond, screen: &owned) }
+    check(beyond.cursorMovedSinceReset, "new word after crossing boundary stays guarded")
+    check(!beyond.processWordBreak(character: " ").shouldConsume, "guarded word is not restored")
+
+    let unknown = makeEngine()
+    unknown.resetWithCursorMoved()
+    var unknownScreen = "prefixOLD"
+    for _ in 0..<3 { _ = unknown.processBackspace(); unknownScreen.removeLast() }
+    unknown.vCheckSpelling = 1
+    unknown.vRestoreIfWrongSpelling = 1
+    for key in "server" {
+        let result = unknown.processKey(character: key, keyCode: VietnameseData.keyCode(for: key)!, isUppercase: false)
+        if result.shouldConsume {
+            check(result.backspaceCount <= unknownScreen.count - "prefix".count, "replacement stays within owned suffix")
+            unknownScreen = String(unknownScreen.dropLast(result.backspaceCount)) +
+                result.newCharacters.map { $0.unicode(codeTable: .unicode) }.joined()
+        } else {
+            unknownScreen.append(key)
+        }
+    }
+    check(unknownScreen.hasPrefix("prefix") && String(unknownScreen.dropFirst("prefix".count)) == unknown.getCurrentWord(),
+          "unknown prefix remains untouched while owned suffix is tracked")
+    check(unknown.cursorMovedSinceReset, "unknown prefix remains guarded after deletes and typing")
+    check(!unknown.processWordBreak(character: " ").shouldConsume, "unknown prefix word is not restored")
+    var unknownWord = ""
+    for key in "server" { press(key, engine: unknown, screen: &unknownWord) }
+    let afterBoundary = unknown.processWordBreak(character: " ")
+    check(afterBoundary.shouldConsume && afterBoundary.newCharacters.map { $0.unicode(codeTable: .unicode) }.joined() == "server ",
+          "explicit space permits subsequent word restoration")
+
+    for guardKind in 0..<3 {
+        let guarded = makeEngine()
+        var word = ""
+        press("a", engine: guarded, screen: &word)
+        if guardKind == 0 { guarded.focusChangedDuringTyping = true }
+        if guardKind == 1 { guarded.bufferDesyncDetected = true }
+        if guardKind == 2 { guarded.resetWithCursorMoved() }
+        _ = guarded.processBackspace()
+        check(guarded.cursorMovedSinceReset && (guardKind != 1 || guarded.bufferDesyncDetected),
+              "focus, desync and navigation uncertainty survives deletion")
+    }
+
+    let historical = makeEngine()
+    var previous = ""
+    for key in "abc" { press(key, engine: historical, screen: &previous) }
+    let previousRaw = historical.buffer.getKeystrokeSequence()
+    _ = historical.processWordBreak(character: " ")
+    var current = ""
+    press("a", engine: historical, screen: &current)
+    _ = historical.processBackspace()
+    check(historical.buffer.isEmpty && historical.spaceCount == 1 && !historical.cursorMovedSinceReset,
+          "deleting owned letter restores preceding space state")
+    _ = historical.processBackspace()
+    check(historical.spaceCount == 0 && historical.getCurrentWord() == previous &&
+          historical.buffer.getKeystrokeSequence() == previousRaw,
+          "deleting restored space recovers exact prior word and raw sequence")
+
+    do {
+        let settings = SharedSettings.shared
+        let oldSetting = settings.instantRestoreOnWrongSpelling
+        defer { settings.instantRestoreOnWrongSpelling = oldSetting }
+        settings.instantRestoreOnWrongSpelling = true
+        let instant = makeEngine()
+        instant.vRestoreIfWrongSpelling = 0
+        var instantScreen = ""
+        for key in "ser" { press(key, engine: instant, screen: &instantScreen) }
+        for _ in 0..<instantScreen.count { _ = instant.processBackspace() }
+        instantScreen = ""
+        instant.vRestoreAfterMarkCancel = 1
+        instant.vCheckSpelling = 1
+        instant.vRestoreIfWrongSpelling = 1
+        for key in "dif" { press(key, engine: instant, screen: &instantScreen) }
+        let result = instant.processKey(character: "f", keyCode: VietnameseData.keyCode(for: "f")!, isUppercase: false)
+        check(result.shouldConsume && result.backspaceCount == 2 &&
+              result.newCharacters.map { $0.unicode(codeTable: .unicode) }.joined() == "diff",
+              "instant mark cancellation restores after trusted owned deletion")
+    }
+
+    let overflow = makeEngine()
+    for _ in 0..<100 {
+        _ = overflow.processKey(character: "a", keyCode: VietnameseData.keyCode(for: "a")!, isUppercase: false)
+    }
+    check(overflow.buffer.hasOverflow, "overflow fixture contains tracked overflow")
+    _ = overflow.processBackspace()
+    check(!overflow.buffer.isEmpty, "overflow deletion cannot shortcut to empty")
+}
+
 func runBackspaceContextScenarios() {
+    trustedDeletionBoundaryScenarios()
     backspaceProducerScenarios()
     backspaceBoundaryScenarios()
     backspaceInstantCancellationScenario()

@@ -462,6 +462,8 @@ class VNEngine {
                 }
             }
         } else {
+            // Deleting an owned character can reach a known boundary; an empty-buffer delete crosses it.
+            let deletedTrustedCharacter = !uncertainContext && !buffer.isEmpty && !buffer.hasOverflow
             if !buffer.isEmpty {
                 buffer.removeLast()
                 logCallback?("  → Removed char, count=\(buffer.count)")
@@ -502,7 +504,7 @@ class VNEngine {
                     logCallback?("  → SKIP restore: cursor/focus changed, clearing history")
                     history.clear()
                     cursorMovedSinceReset = true
-                } else {
+                } else if !deletedTrustedCharacter || history.count > 0 {
                     // Normal backspace - trust history without AX verify
                     // REASON: AX query has race condition - it may return stale data
                     // because we process backspace event BEFORE OS updates the screen.
