@@ -43,6 +43,9 @@ final class Screen {
     func boundary(_ char: Character) -> VNEngine.ProcessResult {
         let result = engine.processWordBreak(character: char)
         apply(result, native: String(char))
+        if result.shouldConsume && (char == "\n" || char == "\r") {
+            text.append(char)
+        }
         return result
     }
 
@@ -297,6 +300,65 @@ func testLiteralHistory() {
           "typing after history restore remains literal: \(screen.text)")
 }
 
+func testEnterRestore() {
+    for delimiter: Character in ["\n", "\r"] {
+        let screen = Screen()
+        screen.type("yes")
+        check(screen.text == "yé", "yes fixture: \(screen.text)")
+        let result = screen.boundary(delimiter)
+        check(result.shouldConsume && screen.text == "yes\(delimiter)", "restore before Enter: \(screen.text)")
+        check(!result.newCharacters.contains { $0.unicode(codeTable: .unicode) == String(delimiter) },
+              "Enter is not inserted as Unicode")
+        screen.backspace()
+        check(screen.engine.getCurrentWord().isEmpty, "Enter clears restored word history")
+
+        let vietnamese = Screen(verdict: true)
+        vietnamese.type("tieengs")
+        vietnamese.boundary(delimiter)
+        check(vietnamese.text == "tiếng\(delimiter)", "valid Vietnamese remains unchanged")
+
+        let disabled = Screen()
+        disabled.type("yes")
+        disabled.engine.vRestoreIfWrongSpelling = 0
+        disabled.boundary(delimiter)
+        check(disabled.text == "yé\(delimiter)", "disabled restore leaves composition intact")
+
+        for guardState: (VNEngine) -> Void in [
+            { $0.cursorMovedSinceReset = true },
+            { $0.focusChangedDuringTyping = true },
+            { $0.bufferDesyncDetected = true }
+        ] {
+            let guarded = Screen(prefix: "old")
+            guarded.type("yes")
+            guardState(guarded.engine)
+            guarded.boundary(delimiter)
+            check(guarded.text == "oldyé\(delimiter)", "ownership guard vetoes Enter restore")
+        }
+
+        let macro = Screen()
+        macro.engine.vUseMacro = 1
+        macro.type("yes")
+        let lookups = MacroManager.lookupCount
+        macro.boundary(delimiter)
+        check(macro.text == "yes\(delimiter)" && MacroManager.lookupCount == lookups,
+              "Enter does not look up or expand a restored macro")
+    }
+}
+
+func testKeypadEnterNormalization() {
+    let keypad = InputEvent(kind: .keyDown, keyCode: VietnameseData.KEY_ENTER, characters: "\u{3}",
+                            modifiers: [.shift], isRepeat: false)
+    check(keypad.characters == "\r" && keypad.isReturnBoundary && keypad.modifiers == [.shift],
+          "keypad ETX normalizes to Return without changing modifiers")
+    let other = InputEvent(kind: .keyDown, keyCode: VietnameseData.KEY_A, characters: "\u{3}",
+                           modifiers: [], isRepeat: false)
+    check(other.characters == "\u{3}" && !other.isReturnBoundary, "unrelated ETX remains unchanged")
+    let screen = Screen()
+    screen.type("yes")
+    screen.boundary(keypad.characters!.first!)
+    check(screen.text == "yes\r", "normalized keypad Enter restores spelling before native boundary")
+}
+
 testExpression()
 testEnglishWords()
 testIncrementalWords()
@@ -310,6 +372,8 @@ testBoundariesAndEdit()
 testOverflow()
 testInputModes()
 testLiteralHistory()
+testEnterRestore()
+testKeypadEnterNormalization()
 testRimeStatus()
 testStructuralRestore()
 testDisabledBoundaryRestore()

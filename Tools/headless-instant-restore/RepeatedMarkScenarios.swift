@@ -143,7 +143,7 @@ func testRepeatedMarkBoundary() {
     let previous = settings.instantRestoreOnWrongSpelling
     settings.instantRestoreOnWrongSpelling = false
     defer { settings.instantRestoreOnWrongSpelling = previous }
-    for delimiter: Character in [" ", ",", "."] {
+    for delimiter: Character in [" ", ",", ".", "\n", "\r"] {
         let screen = Screen(prefix: "@", verdict: true)
         screen.engine.vRestoreAfterMarkCancel = 1
         let expected = ["@d", "@di", "@dì", "@dif"]
@@ -164,6 +164,10 @@ func testRepeatedMarkBoundary() {
               "boundary replaces only owned dif for \(delimiter): \(result)")
         check(screen.text == "@diff\(delimiter)", "boundary restores exactly one delimiter: \(screen.text)")
         check(screen.dictionaryCalls == 0, "witnessed boundary cancellation skips dictionary")
+        if delimiter == "\n" || delimiter == "\r" {
+            screen.backspace()
+            check(screen.engine.getCurrentWord().isEmpty, "Enter clears cancellation restore history")
+        }
     }
 }
 

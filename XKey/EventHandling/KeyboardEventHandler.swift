@@ -14,6 +14,7 @@ class KeyboardEventHandler: EventTapManager.EventTapDelegate {
 
     private let session: InputSession
     private let transport: CGEventTransport
+    private var deferredReturnKey: UInt16?
     var engine: VNEngine { session.engine }
     var typingRevision: UInt64 { engine.typingRevision }
     var needsBackspaceContextProof: Bool { engine.needsBackspaceContextProof }
@@ -354,6 +355,11 @@ class KeyboardEventHandler: EventTapManager.EventTapDelegate {
         transport.waitForPendingInjection()
     }
 
+    func takeDeferredReturnKey() -> UInt16? {
+        defer { deferredReturnKey = nil }
+        return deferredReturnKey
+    }
+
     func releaseOwnership(afterPendingInjection release: () -> Void) {
         waitForPendingInjection()
         release()
@@ -452,6 +458,11 @@ class KeyboardEventHandler: EventTapManager.EventTapDelegate {
         }
         if case .replacement(let replacement) = action {
             debugLogCallback?("[\(getTimestamp())] CONSUME: bs=\(replacement.backspaces), text=\"\(replacement.text)\"")
+            if let key = inputEvent.keyCode,
+               (key == VietnameseData.KEY_RETURN || key == VietnameseData.KEY_ENTER),
+               inputEvent.modifiers.isDisjoint(with: [.command, .control, .option]) {
+                deferredReturnKey = key
+            }
         }
         let result = transport.apply(action,
                                      event: inputEvent,

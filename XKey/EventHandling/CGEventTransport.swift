@@ -20,6 +20,9 @@ protocol CGEventInjectionSink: AnyObject {
                 codeTable: CodeTable,
                 proxy: CGEventTapProxy?,
                 selectionNormalizationProfile: SelectedSuffixInjectionProfile?)
+    func injectBeforeReturn(backspaceCount: Int, characters: [VNCharacter], codeTable: CodeTable,
+                            proxy: CGEventTapProxy?, selectionNormalizationProfile: SelectedSuffixInjectionProfile?,
+                            originalEvent: CGEvent)
     func waitForInjectionComplete()
     func markNewSession(cursorMoved: Bool, preserveMidSentence: Bool)
     func resetMidSentenceFlag()
@@ -45,6 +48,15 @@ extension CharacterInjector: CGEventInjectionSink {
                codeTable: codeTable,
                proxy: proxy,
                selectionNormalizationProfile: selectionNormalizationProfile)
+    }
+
+    func injectBeforeReturn(backspaceCount: Int, characters: [VNCharacter], codeTable: CodeTable,
+                            proxy: CGEventTapProxy?, selectionNormalizationProfile: SelectedSuffixInjectionProfile?,
+                            originalEvent: CGEvent) {
+        guard let proxy else { assertionFailure("A tap proxy is required for CharacterInjector"); return }
+        inject(backspaceCount: backspaceCount, characters: characters, codeTable: codeTable,
+               proxy: proxy, selectionNormalizationProfile: selectionNormalizationProfile,
+               replayEvent: originalEvent)
     }
 }
 
@@ -103,8 +115,7 @@ final class CGEventTransport {
                originalEvent: CGEvent,
                proxy: CGEventTapProxy?,
                selectionNormalizationProfile: SelectedSuffixInjectionProfile? = nil) -> CGEvent? {
-        let isPlainReturn = event.kind == .keyDown
-            && event.keyCode == VietnameseData.KEY_RETURN
+        let isPlainReturn = event.isReturnBoundary
             && event.modifiers.intersection([.command, .control, .option]).isEmpty
         let result: CGEvent?
 
@@ -114,11 +125,19 @@ final class CGEventTransport {
         case .consume:
             result = nil
         case .replacement(let replacement):
-            sink.inject(backspaceCount: replacement.backspaces,
+            if isPlainReturn {
+                sink.injectBeforeReturn(backspaceCount: replacement.backspaces,
+                                        characters: replacement.characters,
+                                        codeTable: replacement.codeTable, proxy: proxy,
+                                        selectionNormalizationProfile: selectionNormalizationProfile,
+                                        originalEvent: originalEvent)
+            } else {
+                sink.inject(backspaceCount: replacement.backspaces,
                         characters: replacement.characters,
                         codeTable: replacement.codeTable,
                         proxy: proxy,
                         selectionNormalizationProfile: selectionNormalizationProfile)
+            }
             if event.kind == .undo {
                 sink.markNewSession(cursorMoved: false, preserveMidSentence: true)
             }

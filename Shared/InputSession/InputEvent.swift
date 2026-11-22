@@ -26,4 +26,18 @@ struct InputEvent: Equatable {
     let characters: String?
     let modifiers: InputModifiers
     let isRepeat: Bool
+
+    init(kind: Kind, keyCode: UInt16?, characters: String?, modifiers: InputModifiers, isRepeat: Bool) {
+        self.kind = kind
+        self.keyCode = keyCode
+        self.characters = kind == .keyDown && keyCode == VietnameseData.KEY_ENTER && characters == "\u{3}"
+            ? "\r" : characters
+        self.modifiers = modifiers
+        self.isRepeat = isRepeat
+    }
+
+    var isReturnBoundary: Bool {
+        kind == .keyDown && (keyCode == VietnameseData.KEY_RETURN || keyCode == VietnameseData.KEY_ENTER
+            || characters?.first == "\n" || characters?.first == "\r")
+    }
 }

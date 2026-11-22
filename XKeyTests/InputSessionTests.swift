@@ -106,6 +106,25 @@ final class InputSessionTests: XCTestCase {
         XCTAssertEqual(session.engine.spaceCount, 1)
     }
 
+    func testKeypadEnterETXRestoresBeforeNativeBoundary() {
+        var preferences = Preferences()
+        preferences.spellCheckEnabled = true
+        preferences.restoreIfWrongSpelling = true
+        let session = makeSession(preferences: preferences)
+        session.engine.spellCheckVerdictOverride = { _ in false }
+        type("yes", into: session)
+        let event = key("\u{3}", VietnameseData.KEY_ENTER)
+        XCTAssertEqual(event.characters, "\r")
+        guard case .replacement(let replacement) = session.handle(event) else {
+            return XCTFail("Keypad Enter must restore before passing through")
+        }
+        XCTAssertEqual(replacement.backspaces, 2)
+        XCTAssertEqual(replacement.text, "yes")
+        XCTAssertEqual(session.handle(key("\u{8}", VietnameseData.KEY_DELETE)), .passThrough)
+        XCTAssertTrue(session.engine.getCurrentWord().isEmpty)
+        XCTAssertEqual(key("\u{3}", VietnameseData.KEY_A).characters, "\u{3}")
+    }
+
     func testDisabledSessionSpellCheckDoesNotUsePersistedGlobalSetting() {
         var preferences = Preferences()
         preferences.spellCheckEnabled = false

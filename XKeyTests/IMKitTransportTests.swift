@@ -6,6 +6,24 @@ final class IMKitTransportTests: XCTestCase {
     private var macroManager: MacroManager!
     private var previousMacroManager: MacroManager!
 
+    func testReturnRestoreCommitsTextAndPassesNativeEventThrough() {
+        for mode: IMKitPresentationMode in [.direct, .markedText] {
+            for key in [VietnameseData.KEY_RETURN, VietnameseData.KEY_ENTER] {
+                let transport = IMKitTransport()
+                let session = makeSession()
+                let client = RecordingTextClient(selection: NSRange(location: 2, length: 0))
+                client.documentText = "yé"
+                let event = inputEvent(key == VietnameseData.KEY_ENTER ? "\u{3}" : "\r", key)
+                XCTAssertEqual(event.characters, "\r")
+                let handled = transport.apply(.replace(backspaces: 2, text: "yes"), event: event,
+                                              session: session, to: client, mode: mode)
+                XCTAssertFalse(handled)
+                XCTAssertEqual(client.documentText, "yes")
+                XCTAssertTrue(transport.composingText.isEmpty)
+            }
+        }
+    }
+
     override func setUp() {
         super.setUp()
         previousMacroManager = VNEngine().macroManager
@@ -43,6 +61,9 @@ final class IMKitTransportTests: XCTestCase {
                                   characters: nil,
                                   modifiers: [.command],
                                   isRepeat: false))
+        let keypad = try makeEvent(type: .keyDown, keyCode: VietnameseData.KEY_ENTER, characters: "\u{3}")
+        XCTAssertEqual(transport.inputEvent(from: keypad)?.characters, "\r")
+        XCTAssertEqual(keypad.characters, "\u{3}")
     }
 
     func testPendingContextEventsReplayInOrderAndComposeFirstWord() {
@@ -792,6 +813,12 @@ private final class ParityInjectionSink: CGEventInjectionSink {
     }
 
     func waitForInjectionComplete() {}
+    func injectBeforeReturn(backspaceCount: Int, characters: [VNCharacter], codeTable: CodeTable,
+                            proxy: CGEventTapProxy?, selectionNormalizationProfile: SelectedSuffixInjectionProfile?,
+                            originalEvent: CGEvent) {
+        inject(backspaceCount: backspaceCount, characters: characters, codeTable: codeTable,
+               proxy: proxy, selectionNormalizationProfile: selectionNormalizationProfile)
+    }
     func markNewSession(cursorMoved: Bool, preserveMidSentence: Bool) {}
     func resetMidSentenceFlag() {}
     func clearMethodCache() {}

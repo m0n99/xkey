@@ -177,7 +177,12 @@ class CharacterInjector {
     }
 
     func inject(backspaceCount: Int, characters: [VNCharacter], codeTable: CodeTable, proxy: CGEventTapProxy,
-                selectionNormalizationProfile: SelectedSuffixInjectionProfile? = nil) {
+                selectionNormalizationProfile: SelectedSuffixInjectionProfile? = nil,
+                replayEvent: CGEvent? = nil) {
+        let replay = replayEvent?.copy()
+        replay?.setIntegerValueField(.eventSourceUserData, value: kXKeyEventMarker)
+        let replayUp = replay?.copy()
+        replayUp?.type = .keyUp
         let methodInfo = selectionNormalizationProfile?.methodInfo
             ?? AppBehaviorDetector.shared.getConfirmedInjectionMethod()
         precondition(selectionNormalizationProfile == nil || codeTable == .unicode)
@@ -199,6 +204,8 @@ class CharacterInjector {
                 proxy: proxy,
                 precomputedMethod: methodInfo
             )
+            if let replay { postInjected(replay, proxy: proxy, useDirectPost: false) }
+            if let replayUp { postInjected(replayUp, proxy: proxy, useDirectPost: false) }
             return
         }
 
@@ -227,6 +234,8 @@ class CharacterInjector {
                 textSendingMethod: textSendingMethod,
                 needsEmptyCharPrefix: needsEmptyCharPrefix
             )
+            if let replay { self?.postInjected(replay, proxy: nil, useDirectPost: true) }
+            if let replayUp { self?.postInjected(replayUp, proxy: nil, useDirectPost: true) }
         }
     }
     

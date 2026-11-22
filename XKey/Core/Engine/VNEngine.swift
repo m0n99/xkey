@@ -3619,14 +3619,15 @@ extension VNEngine {
         // This prevents macros like "you@" from triggering immediately when typing "@"
         // User needs to press space to trigger macro replacement
         let isSpace = (character == " ")
+        let isEnterOrReturn = (character == "\n" || character == "\r")
         
         // Flag to track if word was already saved to history during this function
         // This prevents duplicate saves (e.g., in "Skipping restore" block + saveWord())
         var wordAlreadySavedToHistory = false
         
-        // Restore trigger: space, comma, or period
-        // These are the characters that will trigger spell check restore
-        let isRestoreTrigger = isSpace || character == "," || character == "."
+        // Enter restores spelling but does not trigger macros.
+        let isMacroTrigger = isSpace || character == "," || character == "."
+        let isRestoreTrigger = isMacroTrigger || isEnterOrReturn
         
         logCallback?("processWordBreak: char='\(character)', isSpace=\(isSpace), isRestoreTrigger=\(isRestoreTrigger), tempDisableKey=\(tempDisableKey), index=\(index), cursorMovedSinceReset=\(cursorMovedSinceReset)")
         
@@ -3634,7 +3635,7 @@ extension VNEngine {
         // This ensures that macros like "dc" get replaced instead of being restored as invalid spelling
         // Macro check takes priority because user explicitly defined these shortcuts
         // Trigger macro on restore trigger characters (space, comma, period)
-        if isRestoreTrigger && shouldUseMacro() && !hasHandledMacro {
+        if isMacroTrigger && shouldUseMacro() && !hasHandledMacro {
             let macroFound = findAndReplaceMacro()
 
             if macroFound {
@@ -3659,6 +3660,10 @@ extension VNEngine {
                 var result = convertHookStateToResult(
                     hookState, currentKeyCode: nil, currentCharacter: nil, isUppercase: false
                 )
+                if isEnterOrReturn {
+                    reset()
+                    return result
+                }
                 result.newCharacters.append(VNCharacter(character: character))
                 if spaceCount > 0 {
                     saveWord(keyCode: VietnameseData.KEY_SPACE, count: spaceCount)
@@ -3691,7 +3696,7 @@ extension VNEngine {
         // Only run if BOTH spell check AND restore if wrong spelling are enabled
         // AND no macro was found above
         // Also skip if spelling is temporarily off via toolbar
-        // Trigger restore on space, comma, or period
+        // Trigger restore on space, comma, period, or Enter.
         //
         // Skip restore when potentially desynced:
         // 1. bufferDesyncDetected=true (previous desync was detected)
@@ -3764,7 +3769,7 @@ extension VNEngine {
 
                             // IMPORTANT: After restore, check if restored word is a macro
                             // Example: "intẻ" (invalid) restored to "inter" which may be a macro
-                            if shouldUseMacro() {
+                            if isMacroTrigger && shouldUseMacro() {
                                 // Rebuild macroKey from keyStates (original keystrokes)
                                 var restoredMacroKey = [UInt32]()
                                 for i in 0..<Int(stateIndex) {
@@ -3798,7 +3803,11 @@ extension VNEngine {
 
                             // No macro found, return restore result
                             logCallback?("processWordBreak: No macro, returning restore result")
-                            let result = convertHookStateToResult(hookState, currentKeyCode: nil, currentCharacter: character, isUppercase: false)
+                            let result = convertHookStateToResult(hookState, currentKeyCode: nil, currentCharacter: isEnterOrReturn ? nil : character, isUppercase: false)
+                            if isEnterOrReturn {
+                                reset()
+                                return result
+                            }
                             
                             // FIX: Save the RESTORED word to history for proper backspace support
                             // The restored word (plain text like "bieet") is what's now on screen.
@@ -3912,9 +3921,6 @@ extension VNEngine {
             saveWord()
         }
 
-        // Determine if this is an Enter/Return key (definitive sentence boundary)
-        let isEnterOrReturn = (character == "\n" || character == "\r")
-        
         // Reset session based on word break type:
         // - SPACE: definitive word boundary → full session reset (startNewSession)
         // - ENTER/RETURN: definitive sentence boundary → full session reset + no phantom space

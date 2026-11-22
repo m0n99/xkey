@@ -10,6 +10,23 @@ import Carbon
 
 class EventTapManager {
 
+    struct DeferredReturnUps {
+        private var keys: Set<UInt16> = []
+        var isEmpty: Bool { keys.isEmpty }
+
+        mutating func register(_ key: UInt16) { keys.insert(key) }
+        mutating func clear() { keys.removeAll() }
+
+        mutating func consume(type: CGEventType, key: UInt16, isRepeat: Bool) -> Bool {
+            guard key == VietnameseData.KEY_RETURN || key == VietnameseData.KEY_ENTER else { return false }
+            if type == .keyUp { return keys.remove(key) != nil }
+            guard type == .keyDown else { return false }
+            if isRepeat { return keys.contains(key) }
+            keys.remove(key)
+            return false
+        }
+    }
+
     // MARK: - Properties
 
     private var eventTap: CFMachPort?
@@ -20,6 +37,8 @@ class EventTapManager {
     private var isHIDTapActive = false             // True if primary tap is at HID level
     private var isSuspended = false  // Track suspension state for IMKit mode
     private var isHotkeyRecording = false  // Track if hotkey recording is in progress
+    private var deferredReturnUps = DeferredReturnUps()
+    private var remoteDeferredReturnUps = DeferredReturnUps()
 
     // Session tap creation parameters — populated in start(), consumed by createSessionTapIfNeeded().
     // All access happens on the main thread (start()/stop() are invoked on main).
@@ -104,6 +123,7 @@ class EventTapManager {
         func waitForPendingInjection()
         func shouldProcessEvent(_ event: CGEvent, type: CGEventType) -> Bool
         func processKeyEvent(_ event: CGEvent, type: CGEventType, proxy: CGEventTapProxy) -> CGEvent?
+        func takeDeferredReturnKey() -> UInt16?
         
         /// Called when the user session becomes active again after a Fast User Switch.
         /// Implementors should reset any stale engine state (word buffer, etc.)
@@ -304,6 +324,8 @@ class EventTapManager {
 
     func stop() {
         guard isEnabled else { return }
+        deferredReturnUps.clear()
+        remoteDeferredReturnUps.clear()
 
         if let monitor = modifierOnlyCancelMonitor {
             NSEvent.removeMonitor(monitor)
@@ -346,6 +368,8 @@ class EventTapManager {
     func suspend() {
         guard isEnabled else { return }
 
+        deferredReturnUps.clear()
+        remoteDeferredReturnUps.clear()
         isSuspended = true
         debugLogCallback?("Event tap suspended (IMKit active)")
     }
@@ -487,6 +511,11 @@ class EventTapManager {
         // Only mark when dual tap is active (HID primary + session secondary)
         if isHIDTapActive {
             event.setIntegerValueField(.eventSourceUserData, value: kXKeyHIDSeenMarker)
+        }
+
+        if !deferredReturnUps.isEmpty,
+           deferredReturnUps.consume(type: type, key: event.keyCode, isRepeat: event.isKeyRepeat) {
+            return nil
         }
 
         // Preserve ordering with queued slow direct-post injection before any physical
@@ -705,6 +734,8 @@ class EventTapManager {
             return Unmanaged.passUnretained(processedEvent)
         }
 
+        if let key = delegate.takeDeferredReturnKey() { deferredReturnUps.register(key) }
+
         // Consume event by returning nil
         return nil
     }
@@ -751,6 +782,11 @@ class EventTapManager {
             // This prevents kXKeyHIDSeenMarker from leaking to other keyboard tools
             event.setIntegerValueField(.eventSourceUserData, value: 0)
             return Unmanaged.passUnretained(event)
+        }
+
+        if !remoteDeferredReturnUps.isEmpty,
+           remoteDeferredReturnUps.consume(type: type, key: event.keyCode, isRepeat: event.isKeyRepeat) {
+            return nil
         }
 
         // Remote physical input bypasses the HID tap, so apply the same ordering barrier
@@ -825,6 +861,8 @@ class EventTapManager {
         if let processedEvent = delegate.processKeyEvent(event, type: type, proxy: proxy) {
             return Unmanaged.passUnretained(processedEvent)
         }
+
+        if let key = delegate.takeDeferredReturnKey() { remoteDeferredReturnUps.register(key) }
         
         // Consume event
         return nil
@@ -882,6 +920,8 @@ class EventTapManager {
         ) { [weak self] _ in
             guard let self = self else { return }
             self.isSessionOnConsole = false
+            self.deferredReturnUps.clear()
+            self.remoteDeferredReturnUps.clear()
             self.debugLogCallback?("🖥️ Session resigned active — event tap passthrough enabled (multi-user switch)")
         }
         sessionObservers.append(resignObserver)
@@ -1028,6 +1068,7 @@ class EventTapManager {
 extension EventTapManager.EventTapDelegate {
     /// Default no-op for delegates without asynchronous injection.
     func waitForPendingInjection() {}
+    func takeDeferredReturnKey() -> UInt16? { nil }
 
     /// Default no-op: conformers only override if they need session-aware reset
     func sessionDidBecomeActive() {}

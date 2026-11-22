@@ -210,11 +210,15 @@ final class IMKitTransport {
         case .consume:
             return true
         case .replacement(let replacement):
-            return applyReplacement(replacement,
-                                    event: event,
-                                    session: session,
-                                    to: client,
-                                    mode: mode)
+            let handled = applyReplacement(replacement,
+                                           event: event,
+                                           session: session,
+                                           to: client,
+                                           mode: mode)
+            if event.isReturnBoundary {
+                return false
+            }
+            return handled
         case .commit:
             commitComposition(to: client)
             currentWordLength = 0

@@ -3,6 +3,42 @@ import XCTest
 @testable import XKey
 
 final class CGEventTransportTests: XCTestCase {
+    func testDeferredReturnUpMatchesOnlyConsumedKeyAndClears() {
+        var pending = EventTapManager.DeferredReturnUps()
+        let key = VietnameseData.KEY_RETURN
+        let keypad = VietnameseData.KEY_ENTER
+        XCTAssertFalse(pending.consume(type: .keyUp, key: key, isRepeat: false))
+        pending.register(key)
+        XCTAssertFalse(pending.consume(type: .keyUp, key: keypad, isRepeat: false))
+        XCTAssertTrue(pending.consume(type: .keyDown, key: key, isRepeat: true))
+        XCTAssertTrue(pending.consume(type: .keyUp, key: key, isRepeat: false))
+        XCTAssertFalse(pending.consume(type: .keyUp, key: key, isRepeat: false))
+        pending.register(keypad)
+        XCTAssertFalse(pending.consume(type: .keyDown, key: keypad, isRepeat: false))
+        XCTAssertFalse(pending.consume(type: .keyUp, key: keypad, isRepeat: false))
+        pending.register(key)
+        pending.clear()
+        XCTAssertFalse(pending.consume(type: .keyUp, key: key, isRepeat: false))
+    }
+    func testReturnReplacementQueuesOriginalEventAfterInjection() throws {
+        for keyCode in [VietnameseData.KEY_RETURN, VietnameseData.KEY_ENTER] {
+            let sink = RecordingSink()
+            let transport = CGEventTransport(sink: sink)
+            let event = try makeEvent(keyCode: keyCode, characters: keyCode == VietnameseData.KEY_ENTER ? "\u{3}" : "\r")
+            event.flags = [.maskShift]
+            let normalized = try XCTUnwrap(transport.normalize(event, type: .keyDown))
+            XCTAssertEqual(normalized.characters, "\r")
+            XCTAssertTrue(transport.apply(.passThrough, event: normalized,
+                                          originalEvent: event, proxy: nil) === event)
+            XCTAssertNil(sink.replayedEvent)
+            XCTAssertNil(transport.apply(.replace(backspaces: 2, text: "yes"), event: normalized,
+                                         originalEvent: event, proxy: nil))
+            XCTAssertEqual(sink.injections.count, 1)
+            XCTAssertTrue(sink.replayedEvent === event)
+            XCTAssertEqual(sink.replayedEvent?.characters, keyCode == VietnameseData.KEY_ENTER ? "\u{3}" : "\r")
+            XCTAssertEqual(sink.replayedEvent?.flags, event.flags)
+        }
+    }
     func testNormalizesKeyDownFieldsAndAllSupportedModifiers() throws {
         let event = try makeEvent(keyCode: 0x10, characters: "z")
         event.flags = [.maskControl, .maskAlternate, .maskShift, .maskCommand,
@@ -315,6 +351,7 @@ private final class RecordingSink: CGEventInjectionSink {
     var injectionProfiles: [SelectedSuffixInjectionProfile?] = []
     var captureCount = 0
     var onInject: (() -> Void)?
+    var replayedEvent: CGEvent?
 
     func captureSelectionNormalizationProfile() -> SelectedSuffixInjectionProfile? {
         captureCount += 1
@@ -335,6 +372,14 @@ private final class RecordingSink: CGEventInjectionSink {
     }
 
     func waitForInjectionComplete() {}
+
+    func injectBeforeReturn(backspaceCount: Int, characters: [VNCharacter], codeTable: CodeTable,
+                            proxy: CGEventTapProxy?, selectionNormalizationProfile: SelectedSuffixInjectionProfile?,
+                            originalEvent: CGEvent) {
+        inject(backspaceCount: backspaceCount, characters: characters, codeTable: codeTable,
+               proxy: proxy, selectionNormalizationProfile: selectionNormalizationProfile)
+        replayedEvent = originalEvent
+    }
 
     func markNewSession(cursorMoved: Bool, preserveMidSentence: Bool) {
         sessions.append((cursorMoved, preserveMidSentence))
@@ -369,6 +414,13 @@ private final class BlockingInjectionSink: CGEventInjectionSink {
 
     func waitForInjectionComplete() {
         completed.wait()
+    }
+
+    func injectBeforeReturn(backspaceCount: Int, characters: [VNCharacter], codeTable: CodeTable,
+                            proxy: CGEventTapProxy?, selectionNormalizationProfile: SelectedSuffixInjectionProfile?,
+                            originalEvent: CGEvent) {
+        inject(backspaceCount: backspaceCount, characters: characters, codeTable: codeTable,
+               proxy: proxy, selectionNormalizationProfile: selectionNormalizationProfile)
     }
 
     func markNewSession(cursorMoved: Bool, preserveMidSentence: Bool) {}

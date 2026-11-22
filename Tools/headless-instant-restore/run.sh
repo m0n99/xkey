@@ -5,6 +5,7 @@ mkdir -p build/headless-instant-restore
 swiftc \
     Shared/SharedBrowserRegistry.swift \
     Shared/InputSession/CaretWordRecovery.swift \
+    Shared/InputSession/InputEvent.swift \
     Shared/CaretWordAXReader.swift \
     XKey/Core/Models/VNCharacter.swift \
     XKey/Core/Models/VNCharacterMap.swift \
