@@ -3548,6 +3548,12 @@ extension VNEngine {
         var result = ProcessResult()
         result.shouldConsume = true
         result.backspaceCount = Int(index)
+        let visibleWord = (0..<buffer.count).map { typingWord[$0] }
+        let macroKey = hookState.macroKey
+        let selectedProof = selectionProofActive
+        let focusChanged = focusChangedDuringTyping
+        let bufferDesynced = bufferDesyncDetected
+        var emittedKeys: [RawKeystroke] = []
 
         for keyData in originalKeys {
             let keyCode = UInt16(keyData & VNEngine.CHAR_MASK)
@@ -3556,11 +3562,24 @@ extension VNEngine {
             if let char = keyCodeToCharacter(keyCode) {
                 let finalChar = isCaps ? Character(String(char).uppercased()) : char
                 result.newCharacters.append(VNCharacter(character: finalChar))
+                emittedKeys.append(RawKeystroke(keyCode: keyCode, isCaps: isCaps))
                 logCallback?("    → Key \(keyCode) → '\(finalChar)'")
             }
         }
 
         startNewSession()
+        selectionProofActive = selectedProof
+        focusChangedDuringTyping = focusChanged
+        bufferDesyncDetected = bufferDesynced
+        for key in emittedKeys {
+            buffer.append(keyCode: key.keyCode, isCaps: key.isCaps)
+            buffer.recordKeystroke(key)
+        }
+        literalUntilWordBreak = !emittedKeys.isEmpty
+        if vUseMacro == 1, macroKey.count >= visibleWord.count,
+           macroKey.suffix(visibleWord.count).elementsEqual(visibleWord) {
+            hookState.macroKey = Array(macroKey.dropLast(visibleWord.count)) + emittedKeys.map(\.asUInt32)
+        }
 
         return result
     }

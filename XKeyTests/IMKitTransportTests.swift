@@ -539,6 +539,93 @@ final class IMKitTransportTests: XCTestCase {
                                        mode: .markedText))
     }
 
+    func testUndoLeavesCommittedTextEditableAcrossPresentationModes() {
+        for mode: IMKitPresentationMode in [.markedText, .direct] {
+            for edits in ["nn", "\u{8}\u{8}n", "\u{8}\u{8}ns", String(repeating: "m", count: 40)] {
+                var preferences = Preferences()
+                preferences.spellCheckEnabled = false
+                preferences.undoTypingEnabled = true
+                let session = makeSession(preferences: preferences)
+                let transport = IMKitTransport()
+                let client = RecordingTextClient(selection: NSRange(location: 0, length: 0))
+
+                func send(_ char: Character) {
+                    let code = char == " " ? VietnameseData.KEY_SPACE :
+                        char == "\u{8}" ? VietnameseData.KEY_DELETE :
+                        KeyCodeToCharacter.keyCode(forCharacter: char)!
+                    let event = inputEvent(String(char), code)
+                    _ = transport.synchronizeCursor(in: session, client: client, mode: mode,
+                                                    detectsMovement: true, event: event)
+                    if !transport.apply(session.handle(event), event: event, session: session,
+                                        to: client, mode: mode) {
+                        if char == "\u{8}" { client.deleteSystemCharacter() }
+                        else { client.insertSystemText(String(char)) }
+                    }
+                }
+                for char in "dungf bunx" { send(char) }
+                XCTAssertEqual(client.documentText, "dùng bũn")
+                let undo = InputEvent(kind: .undo, keyCode: nil, characters: nil, modifiers: [], isRepeat: false)
+                XCTAssertTrue(transport.apply(session.handle(undo), event: undo, session: session,
+                                              to: client, mode: mode))
+                XCTAssertEqual(client.documentText, "dùng bunx")
+                XCTAssertFalse(transport.hasComposition)
+                XCTAssertEqual(transport.currentWordLength, 0, "second Escape must pass through")
+                for char in edits { send(char) }
+                let expected = edits == "nn" ? "dùng bunxnn" :
+                    edits.hasSuffix("s") ? "dùng bún" :
+                    edits.hasPrefix("\u{8}") ? "dùng bun" : "dùng bunx" + edits
+                XCTAssertEqual(client.documentText, expected)
+                send(" ")
+                send("a")
+                XCTAssertEqual(client.documentText, expected + " a")
+            }
+        }
+    }
+
+    func testUndoCommittedSuffixIsInvalidatedByEscapeMovementAndSelection() {
+        for mode: IMKitPresentationMode in [.markedText, .direct] {
+            for scenario in ["escape", "movement", "right-one", "selection", "client", "overlay"] {
+                var preferences = Preferences()
+                preferences.spellCheckEnabled = false
+                preferences.undoTypingEnabled = true
+                let session = makeSession(preferences: preferences)
+                let transport = IMKitTransport()
+                let client = RecordingTextClient(selection: NSRange(location: 0, length: 0))
+                for char in "as" {
+                    let event = inputEvent(String(char), KeyCodeToCharacter.keyCode(forCharacter: char)!)
+                    _ = transport.synchronizeCursor(in: session, client: client, mode: mode,
+                                                    detectsMovement: true, event: event)
+                    if !transport.apply(session.handle(event), event: event, session: session,
+                                        to: client, mode: mode) { client.insertSystemText(String(char)) }
+                }
+                let undo = InputEvent(kind: .undo, keyCode: nil, characters: nil, modifiers: [], isRepeat: false)
+                XCTAssertTrue(transport.apply(session.handle(undo), event: undo, session: session,
+                                              to: client, mode: mode))
+                XCTAssertEqual(client.documentText, "as")
+                if scenario == "movement" { client.selection = NSRange(location: 0, length: 0) }
+                if scenario == "right-one" {
+                    client.documentText = "as!"
+                    client.selection = NSRange(location: 3, length: 0)
+                }
+                if scenario == "selection" { client.selection = NSRange(location: 0, length: 1) }
+                let activeClient = scenario == "client" ?
+                    RecordingTextClient(selection: NSRange(location: 2, length: 0), bundleIdentifier: "other.app") : client
+                let event = scenario == "escape" ? inputEvent("\u{1b}", VietnameseData.KEY_ESC) :
+                    inputEvent("n", VietnameseData.KEY_N)
+                let moved = transport.synchronizeCursor(in: session, client: activeClient, mode: mode,
+                                                        detectsMovement: scenario != "overlay", event: event)
+                if scenario == "escape" {
+                    XCTAssertFalse(moved)
+                    XCTAssertFalse(transport.hasComposition || transport.currentWordLength > 0)
+                } else {
+                    XCTAssertTrue(moved)
+                    XCTAssertTrue(session.engine.getCurrentWord().isEmpty)
+                }
+                XCTAssertEqual(client.documentText, scenario == "right-one" ? "as!" : "as")
+            }
+        }
+    }
+
     func testCommandFlagsChangedCommitsCompositionAndPassesThrough() {
         let session = makeSession()
         let transport = IMKitTransport()
@@ -776,6 +863,13 @@ private final class RecordingTextClient: IMKitTextClient {
     func insertSystemText(_ text: String) {
         replaceDocument(range: selection, with: text)
         selection = NSRange(location: selection.location + text.utf16.count, length: 0)
+    }
+
+    func deleteSystemCharacter() {
+        guard selection.location > 0 else { return }
+        let range = NSRange(location: selection.location - 1, length: 1)
+        replaceDocument(range: range, with: "")
+        selection = NSRange(location: range.location, length: 0)
     }
 
     private func record(_ call: TextClientCall) {

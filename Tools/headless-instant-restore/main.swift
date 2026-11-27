@@ -300,6 +300,93 @@ func testLiteralHistory() {
           "typing after history restore remains literal: \(screen.text)")
 }
 
+func testManualUndoEditing() {
+    for initialGuard in [false, true] {
+        let screen = Screen(verdict: true)
+        screen.engine.cursorMovedSinceReset = initialGuard
+        screen.type("dungf")
+        screen.boundary(" ")
+        screen.type("bunx")
+        check(screen.text == "dùng bũn", "undo fixture: \(screen.text)")
+        let undo = screen.undo()
+        check(undo.shouldConsume && undo.backspaceCount == 3 && screen.text == "dùng bunx",
+              "undo emits exactly bunx: \(screen.text)")
+        check(screen.engine.getCurrentWord() == "bunx" && screen.rawMatches("bunx"),
+              "undo owns exactly its emitted keys")
+        screen.backspace()
+        screen.backspace()
+        check(screen.text == "dùng bu" && screen.engine.getCurrentWord() == "bu",
+              "backspaces remain in the undone word")
+        screen.key("n")
+        check(screen.text == "dùng bun" && screen.rawMatches("bun"),
+              "continued typing cannot resurrect previous word: \(screen.text)")
+        screen.boundary(" ")
+        screen.backspace()
+        check(screen.engine.getCurrentWord() == "bun", "boundary history retains edited word")
+        for _ in 0..<3 { screen.backspace() }
+        check(screen.text == "dùng " && screen.engine.spaceCount == 1,
+              "deleting undone word reaches preceding space")
+        screen.backspace()
+        check(screen.text == "dùng" && screen.engine.getCurrentWord() == "dùng",
+              "preceding history remains intact")
+    }
+    let literal = Screen(verdict: true)
+    literal.type("bunx")
+    literal.undo()
+    literal.key("s")
+    check(literal.text == "bunxs" && literal.rawMatches("bunxs"), "undo continues literally until backspace or boundary")
+
+    let macro = Screen(verdict: true)
+    macro.engine.vUseMacro = 1
+    macro.boundary("!")
+    macro.type("BuNx")
+    macro.undo()
+    let expectedMacro = "BuNx".map { char in
+        UInt32(VietnameseData.keyCode(for: Character(char.lowercased()))!) |
+            (char.isUppercase ? VNEngine.CAPS_MASK : 0)
+    }
+    check(macro.text == "!BuNx" && macro.rawMatches("BuNx") &&
+          macro.engine.hookState.macroKey.suffix(4).elementsEqual(expectedMacro),
+          "undo retains case and macro suffix: \(macro.text)")
+    check(macro.engine.hookState.macroKey.count == 5, "undo retains macro prefix")
+
+    let guarded = Screen(verdict: true)
+    guarded.type("bunx")
+    guarded.engine.focusChangedDuringTyping = true
+    guarded.engine.bufferDesyncDetected = true
+    guarded.undo()
+    check(guarded.engine.focusChangedDuringTyping && guarded.engine.bufferDesyncDetected,
+          "undo does not clear uncertainty guards")
+
+    let selected = Screen(verdict: true)
+    selected.type("bunx")
+    var report = CaretWordReport(word: "bũn", caretAtWordEnd: true, selectionAnchoredAtCaret: false,
+                                 selectionLength: 3, elementSignature: "field", appBundleId: nil,
+                                 expectedRevision: selected.engine.typingRevision)
+    report.proofKind = .selectedSuffixReplacement(selectionLength: 3)
+    check(selected.engine.recoverCaretWord(report) == .validated, "selected suffix proof fixture")
+    check(!selected.engine.undoTyping().shouldConsume && selected.engine.selectionProofActive,
+          "undo remains vetoed without selection normalization")
+    selected.engine.selectionNormalizationAvailable = true
+    selected.undo()
+    check(selected.engine.selectionProofActive && selected.rawMatches("bunx"),
+          "undo retains selected suffix guard and emitted ownership")
+    selected.backspace()
+    check(!selected.engine.selectionProofActive && selected.engine.buffer.isEmpty,
+          "native backspace invalidates selected suffix ownership")
+
+    let overflow = Screen(verdict: true)
+    overflow.type("ex")
+    let code = VietnameseData.keyCode(for: "x")!
+    for _ in 0..<TypingBuffer.MAX_SIZE {
+        let key = overflow.engine.buffer.addModifier(at: 0, keystroke: RawKeystroke(keyCode: code))
+        overflow.engine.buffer.recordKeystroke(key)
+    }
+    overflow.undo()
+    check(overflow.engine.buffer.hasOverflow && !overflow.engine.canUndoTyping(),
+          "long emitted raw sequence retains overflow protection")
+}
+
 func testEnterRestore() {
     for delimiter: Character in ["\n", "\r"] {
         let screen = Screen()
@@ -372,6 +459,7 @@ testBoundariesAndEdit()
 testOverflow()
 testInputModes()
 testLiteralHistory()
+testManualUndoEditing()
 testEnterRestore()
 testKeypadEnterNormalization()
 testRimeStatus()

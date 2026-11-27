@@ -103,6 +103,7 @@ final class IMKitTransport {
     private var lastBundleIdentifier = ""
     private var cursorTrackingBroken = false
     private var cursorTrackingVerified = false
+    private var committedUndoLength = 0
 
     var hasComposition: Bool { !composingText.isEmpty }
 
@@ -113,6 +114,7 @@ final class IMKitTransport {
                            detectsMovement: Bool,
                            event: InputEvent? = nil) -> Bool {
         let bundleIdentifier = client.bundleIdentifier() ?? ""
+        let changedClientWithUndo = committedUndoLength > 0 && bundleIdentifier != lastBundleIdentifier
         if bundleIdentifier != lastBundleIdentifier {
             lastBundleIdentifier = bundleIdentifier
             cursorTrackingBroken = false
@@ -121,7 +123,16 @@ final class IMKitTransport {
         }
 
         let selection = client.selectedRange()
-        var moved = false
+        var moved = changedClientWithUndo
+        if committedUndoLength > 0, let event, event.kind == .keyDown,
+           event.keyCode == VietnameseData.KEY_ESC {
+            committedUndoLength = 0
+        } else if committedUndoLength > 0,
+                  (!detectsMovement || selection.location == NSNotFound || selection.length > 0 ||
+                   (detectsMovement && (cursorTrackingBroken ||
+                    (lastKnownSelectionLocation != NSNotFound && selection.location != lastKnownSelectionLocation)))) {
+            moved = true
+        }
         if let event,
            event.kind == .keyDown,
            event.keyCode == VietnameseData.KEY_DELETE,
@@ -144,6 +155,7 @@ final class IMKitTransport {
         }
 
         if moved {
+            committedUndoLength = 0
             commitComposition(to: client)
             _ = session.handle(InputEvent(kind: .focusChanged,
                                           keyCode: nil,
@@ -153,6 +165,7 @@ final class IMKitTransport {
             currentWordLength = 0
         } else if mode == .markedText,
                   !hasComposition,
+                  committedUndoLength == 0,
                   !session.engine.getCurrentWord().isEmpty {
             _ = session.handle(InputEvent(kind: .focusChanged,
                                           keyCode: nil,
@@ -231,6 +244,7 @@ final class IMKitTransport {
     }
 
     func commitComposition(to client: IMKitTextClient) {
+        committedUndoLength = 0
         guard !composingText.isEmpty else {
             clearCompositionState()
             return
@@ -242,6 +256,7 @@ final class IMKitTransport {
     }
 
     func resetComposition(in client: IMKitTextClient?) {
+        committedUndoLength = 0
         if let client, hasComposition {
             client.setMarkedText("",
                                  selectionRange: NSRange(location: 0, length: 0),
@@ -272,6 +287,11 @@ final class IMKitTransport {
         guard event.kind == .keyDown else { return false }
 
         if event.keyCode == VietnameseData.KEY_DELETE {
+            if committedUndoLength > 0 {
+                committedUndoLength -= 1
+                if lastKnownSelectionLocation > 0 { lastKnownSelectionLocation -= 1 }
+                return false
+            }
             guard mode == .markedText else {
                 currentWordLength = session.engine.getCurrentWord().utf16.count
                 if lastKnownSelectionLocation > 0 { lastKnownSelectionLocation -= 1 }
@@ -322,6 +342,15 @@ final class IMKitTransport {
         let currentWord = session.engine.getCurrentWord()
         guard !currentWord.isEmpty else { return false }
 
+        if committedUndoLength > 0 {
+            committedUndoLength += String(character).utf16.count
+            let selection = client.selectedRange()
+            if selection.location != NSNotFound {
+                lastKnownSelectionLocation = selection.location + 1
+            }
+            return false
+        }
+
         if mode == .markedText {
             setMarkedText(currentWord, to: client)
             return true
@@ -342,6 +371,23 @@ final class IMKitTransport {
                                   mode: IMKitPresentationMode) -> Bool {
         if event.kind == .undo {
             replaceForUndo(replacement, in: client, mode: mode)
+            return true
+        }
+
+        if committedUndoLength > 0 {
+            let selection = client.selectedRange()
+            guard selection.location != NSNotFound, selection.length == 0,
+                  replacement.backspaces <= committedUndoLength,
+                  selection.location >= replacement.backspaces else {
+                committedUndoLength = 0
+                session.reset()
+                return false
+            }
+            let range = precedingRange(length: replacement.backspaces, selection: selection)
+            client.insertText(replacement.text, replacementRange: range)
+            committedUndoLength = isWordBreak(event, session: session) ? 0 :
+                committedUndoLength - replacement.backspaces + replacement.text.utf16.count
+            lastKnownSelectionLocation = client.selectedRange().location
             return true
         }
 
@@ -393,6 +439,8 @@ final class IMKitTransport {
         client.insertText(replacement.text, replacementRange: range)
         clearCompositionState()
         currentWordLength = 0
+        committedUndoLength = replacement.text.utf16.count
+        lastKnownSelectionLocation = client.selectedRange().location
     }
 
     private func setMarkedText(_ text: String, to client: IMKitTextClient) {
