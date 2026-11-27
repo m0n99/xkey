@@ -1,6 +1,6 @@
 import Cocoa
 
-// Boundaries excluded from this CLI: no preferences, dictionaries, macro storage,
+// Boundaries excluded from this CLI: no preferences, real dictionaries, macro storage,
 // accessibility reads, host behavior detection, or smart-switch persistence.
 final class SharedSettings {
     static let shared = SharedSettings()
@@ -16,8 +16,23 @@ final class SharedSettings {
 final class VNDictionaryManager {
     enum DictionaryStyle { case dauMoi, dauCu }
     static let shared = VNDictionaryManager()
+    static var lookups: [String] = []
+    static var verdicts: [String: Bool] = [
+        "dìf": false,
+        "vẻb": false,
+        "ab": false,
+        "sẻv": false,
+        "or": false,
+        "ord": false,
+        "ỏd": false,
+        String(repeating: "b", count: 30) + "af": false
+    ]
     func isDictionaryLoaded(style: DictionaryStyle = .dauMoi) -> Bool { true }
-    func isValidWord(_ word: String, style: DictionaryStyle) -> Bool { fatalError("Unexpected dictionary access") }
+    func isValidWord(_ word: String, style: DictionaryStyle) -> Bool {
+        Self.lookups.append(word)
+        guard let verdict = Self.verdicts[word] else { fatalError("Unexpected dictionary access: \(word)") }
+        return verdict
+    }
 }
 
 final class MacroManager {

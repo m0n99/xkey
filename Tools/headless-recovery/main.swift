@@ -219,11 +219,12 @@ do {
     check(validated && !engine.cursorMovedSinceReset, "activation empty boundary validates without a mouse click")
     var screen = ""
     for key in "verbose" { press(key, engine: engine, screen: &screen) }
-    check(screen == "vẻbose", "verbose reproduces transformed Notes word")
+    let verboseRaw = "verbose".map { RawKeystroke(keyCode: VietnameseData.keyCode(for: $0)!) }
+    check(screen == "verbose" && engine.buffer.getKeystrokeSequence() == verboseRaw,
+          "early literal guard restores and owns verbose after activation")
     engine.vCheckSpelling = 1
     let result = engine.processWordBreak(character: " ")
-    check(result.shouldConsume && result.newCharacters.map { $0.unicode(codeTable: .unicode) }.joined() == "verbose ",
-          "first verbose after activation restores at space")
+    check(!result.shouldConsume, "already literal verbose passes space through")
 }
 
 do {

@@ -247,7 +247,10 @@ private func selectedInterruptedFlow() {
     press("r", engine: interrupted, screen: &interruptedScreen)
     interrupted.selectionNormalizationAvailable = false
     check(interruptedScreen == "ỏ", "interrupted fixture contains transformed owned prefix")
+    let dictionaryLookups = VNDictionaryManager.lookups.count
     press("d", engine: interrupted, screen: &interruptedScreen)
+    check(VNDictionaryManager.lookups.count == dictionaryLookups,
+          "unavailable selection normalization skips early dictionary lookup")
     let rawOrd = "ord".map { RawKeystroke(keyCode: VietnameseData.keyCode(for: $0)!) }
     check(interruptedScreen == "ỏd" && interrupted.buffer.getKeystrokeSequence() == rawOrd
           && interrupted.selectionProofActive,

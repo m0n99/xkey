@@ -226,9 +226,12 @@ func trustedDeletionBoundaryScenarios() {
     engine.vCheckSpelling = 1
     engine.vRestoreIfWrongSpelling = 1
     for key in "server" { press(key, engine: engine, screen: &screen) }
+    let serverRaw = "server".map { RawKeystroke(keyCode: VietnameseData.keyCode(for: $0)!) }
+    check(screen == "server" && engine.buffer.getKeystrokeSequence() == serverRaw,
+          "early restored server retains owned raw keys")
     let restored = engine.processWordBreak(character: " ")
-    check(restored.shouldConsume && restored.newCharacters.map { $0.unicode(codeTable: .unicode) }.joined() == "server ",
-          "server restores at space after deleting exactly the owned word")
+    check(screen == "server" && !restored.shouldConsume,
+          "server restores before space after deleting exactly the owned word")
 
     let beyond = makeEngine()
     var owned = ""
@@ -265,9 +268,11 @@ func trustedDeletionBoundaryScenarios() {
     check(!unknown.processWordBreak(character: " ").shouldConsume, "unknown prefix word is not restored")
     var unknownWord = ""
     for key in "server" { press(key, engine: unknown, screen: &unknownWord) }
+    check(unknownWord == "server" && unknown.buffer.getKeystrokeSequence() == serverRaw,
+          "word after explicit space retains owned raw keys")
     let afterBoundary = unknown.processWordBreak(character: " ")
-    check(afterBoundary.shouldConsume && afterBoundary.newCharacters.map { $0.unicode(codeTable: .unicode) }.joined() == "server ",
-          "explicit space permits subsequent word restoration")
+    check(unknownWord == "server" && !afterBoundary.shouldConsume,
+          "explicit space permits subsequent early word restoration")
 
     for guardKind in 0..<3 {
         let guarded = makeEngine()

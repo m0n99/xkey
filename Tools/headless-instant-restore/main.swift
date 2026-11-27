@@ -300,6 +300,66 @@ func testLiteralHistory() {
           "typing after history restore remains literal: \(screen.text)")
 }
 
+func testEarlyLiteralInterplay() {
+    let previous = SharedSettings.shared.instantRestoreOnWrongSpelling
+    SharedSettings.shared.instantRestoreOnWrongSpelling = false
+    defer { SharedSettings.shared.instantRestoreOnWrongSpelling = previous }
+    let lookups = VNDictionaryManager.lookups.count
+    let screen = Screen(prefix: "@")
+    screen.engine.vRestoreAfterMarkCancel = 1
+    screen.type("verb")
+    check(screen.engine.forceLiteralWord && screen.text == "@verb" && screen.rawMatches("verb"),
+          "early guard owns the literal word")
+    check(Array(VNDictionaryManager.lookups.dropFirst(lookups)) == ["vẻb"],
+          "early guard checks only the dead word")
+    screen.type("ss")
+    check(screen.text == "@verbss" && screen.rawMatches("verbss"),
+          "repeated marks remain literal after early guard")
+    let undo = screen.undo()
+    check(undo.shouldConsume && undo.backspaceCount == 6 && screen.text == "@verbss" && screen.rawMatches("verbss"),
+          "manual undo preserves the literal word and its ownership")
+    screen.boundary("\n")
+    screen.type("tieengs")
+    check(screen.text == "@verbss\ntiếng", "Enter clears early literal state")
+
+    VNDictionaryManager.verdicts["vẻb"] = true
+    defer { VNDictionaryManager.verdicts["vẻb"] = false }
+    let exempt = Screen()
+    exempt.type("verb")
+    check(!exempt.engine.forceLiteralWord && exempt.text == "vẻb",
+          "dictionary verdict exempts the dead word from early restore")
+}
+
+func testLocalPinsAgainstEarlyGuard() {
+    let cancellation = Screen()
+    let initialLookups = VNDictionaryManager.lookups.count
+    cancellation.type("traff")
+    check(cancellation.text == "traf" && cancellation.rawMatches("traff"),
+          "disabled repeated-mark restore retains cancelled key only in raw history")
+    for char in "ic" {
+        let result = cancellation.key(char)
+        check(!result.shouldConsume, "cancelled word continues natively at \(char)")
+    }
+    check(cancellation.text == "trafic" && cancellation.rawMatches("traffic"),
+          "cancelled key does not reappear while continuing traffic")
+    check(VNDictionaryManager.lookups.count == initialLookups,
+          "cancelled word skips early dictionary reads")
+
+    let literal = Screen()
+    literal.type("exp")
+    check(literal.text == "exp" && !literal.engine.forceLiteralWord,
+          "instant restore establishes the local literal pin")
+    let literalLookups = VNDictionaryManager.lookups.count
+    for char in "ression" {
+        let result = literal.key(char)
+        check(!result.shouldConsume, "local literal pin appends \(char) natively")
+    }
+    check(literal.text == "expression" && literal.rawMatches("expression"),
+          "local literal pin preserves raw continuation")
+    check(VNDictionaryManager.lookups.count == literalLookups,
+          "local literal pin skips early dictionary reads")
+}
+
 func testManualUndoEditing() {
     for initialGuard in [false, true] {
         let screen = Screen(verdict: true)
@@ -459,6 +519,8 @@ testBoundariesAndEdit()
 testOverflow()
 testInputModes()
 testLiteralHistory()
+testEarlyLiteralInterplay()
+testLocalPinsAgainstEarlyGuard()
 testManualUndoEditing()
 testEnterRestore()
 testKeypadEnterNormalization()
