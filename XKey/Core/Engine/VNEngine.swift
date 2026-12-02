@@ -697,6 +697,7 @@ class VNEngine {
         // so we should NOT insert it again. Only insert key for normal restore (undo mark).
         if hookState.code == UInt8(vRestore) && hookState.extCode != 5 {
             let undoDisabledKey = tempDisableKey
+            buffer.markLastModifierEscaped(keyCode: keyCode)
             insertKey(keyCode: keyCode, isCaps: isCaps)
             // insertKey's phonetic recheck ignores vowel clusters, so it would re-enable marks
             // after a circumflex undo ("queuee" + "s" → "queúe"). Keep the word literal.
@@ -798,7 +799,8 @@ class VNEngine {
             guard !spellingOK || !spellingVowelOK, hasVietnameseProcessing() else { return false }
         }
 
-        guard let raw = replayableRawSequence(keyCode: keyCode, isCaps: isCaps, cancellationReady: cancellationReady)
+        guard let raw = replayableRawSequence(keyCode: keyCode, isCaps: isCaps,
+                                               cancellationReady: cancellationReady, atBoundary: atBoundary)
         else { return false }
 
         if vUseMacro == 1 {
@@ -828,7 +830,8 @@ class VNEngine {
         return true
     }
 
-    private func replayableRawSequence(keyCode: UInt16, isCaps: Bool, cancellationReady: Bool) -> [RawKeystroke]? {
+    private func replayableRawSequence(keyCode: UInt16, isCaps: Bool, cancellationReady: Bool,
+                                       atBoundary: Bool) -> [RawKeystroke]? {
         let rawCount = buffer.keystrokeSequenceCount
         guard rawCount > 0, rawCount <= TypingBuffer.MAX_SIZE,
               rawCount <= hookState.charData.count, rawCount == buffer.totalKeystrokeCount else {
@@ -853,7 +856,9 @@ class VNEngine {
             }
             guard characters.count == raw.count, characters.joined() != word else { return nil }
         }
-        return raw
+        // Immediate cancellation and boundary restores intentionally replay every key.
+        // Later spelling restores, like the early literal guard, preserve an undo's visible text.
+        return cancellationReady || atBoundary ? raw : raw.filter { !$0.isEscaped }
     }
 
     private func logInstantRestoreVeto(visibleCount: Int, log: (String) -> Void) {
@@ -3515,7 +3520,8 @@ extension VNEngine {
     private func applyEarlyLiteralGuard(keyCode: CGKeyCode, character: Character,
                                         isCaps: Bool, displayedBefore: Int) -> Bool {
         guard vTempOffEngine != 1, !forceLiteralWord, !literalUntilWordBreak,
-              !witnessedMarkCancellation, !selectedReplacementVetoed, !buffer.isEmpty else { return false }
+              !(witnessedMarkCancellation && vRestoreAfterMarkCancel == 1),
+              !selectedReplacementVetoed, !buffer.isEmpty else { return false }
         // Backspace must never re-judge: handleDelete has already restored a word
         // into the buffer from history, and rewriting it here re-types that word as
         // raw plus the Delete key itself (measured: "abc" backspace -> 4 entries,
@@ -3553,7 +3559,9 @@ extension VNEngine {
         let style: VNDictionaryManager.DictionaryStyle = SharedSettings.shared.modernStyle ? .dauMoi : .dauCu
         if VNDictionaryManager.shared.isValidWord(word, style: style) { return false }
 
-        var raw = buffer.getKeystrokeSequence()
+        // Skip keys an undo cancelled: the user saw "ưir" for "wirr", so the restored
+        // word is "wireguard", not "wirreguard".
+        var raw = buffer.getKeystrokeSequence().filter { !$0.isEscaped }
         guard !raw.isEmpty, !buffer.hasOverflow, raw.count <= VNEngine.MAX_BUFF else { return false }
         // A modifier key (Telex tone/modifier letters, z) is not stored as an entry, and
         // some of them are not recorded in the keystroke sequence either ("bejazz" + z).
